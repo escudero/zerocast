@@ -2,8 +2,8 @@
 
   python scripts/05_evaluate.py
 
-WRMSSE: lower is better. 1.0 is about as good as a naive "same as yesterday" forecast; the
-winner of the M5 competition scored 0.520 on the same test period.
+WRMSSE: lower is better. Each series is compared with a naive "same as yesterday" forecast on
+its own history.
 
 Also:
   - a 50/50 blend of the best zero-shot model and LightGBM (the blend is fixed in advance, not
@@ -21,11 +21,10 @@ from common import (H, OUT, PERIODS, RAW, SEED, WRMSSE, load_forecast, load_sale
 
 # --- parameters -------------------------------------------------------------------------------
 BASELINES = ["last_week", "mean_28", "ets"]
-ZERO_SHOT = ["chronos_bolt", "chronos2", "timesfm",
-             "chronos_bolt_median", "chronos2_median", "timesfm_median"]
+ZERO_SHOT = [f"{m}{v}" for v in ("_median", "", "_rec")
+             for m in ("chronos_bolt", "chronos2", "timesfm")]
 TRAINED = ["lightgbm"]
 ZERO_BINS = [0, 0.5, 0.8, 0.95, 1.01]     # share of zero-sale days in the last year
-M5_WINNER = 0.520                         # private leaderboard, same test period
 # -----------------------------------------------------------------------------------------------
 
 if __name__ == "__main__":
@@ -74,7 +73,7 @@ if __name__ == "__main__":
     # head to head on product x store series: who has the lower RMSE
     e_l = np.sqrt(((actual["test"] - fc["test"]["lightgbm"]) ** 2).mean(1))
     head = {}
-    for m in ZERO_SHOT + BASELINES:
+    for m in [z for z in ZERO_SHOT if z.endswith("_rec")] + BASELINES:
         e_m = np.sqrt(((actual["test"] - fc["test"][m]) ** 2).mean(1))
         diff = e_m != e_l
         head[m] = {"wins": int((e_m < e_l).sum()), "ties": int((~diff).sum()),
@@ -99,7 +98,6 @@ if __name__ == "__main__":
 
     out = {
         "winner_on_validation": winner, "best_zero_shot_on_validation": best_zs,
-        "m5_winner_test": M5_WINNER,
         "table": table.round(4).reset_index(names="model").to_dict("records"),
         "levels_test": {m: {k: round(v, 4) for k, v in lv.items()} for m, lv in levels.items()},
         "by_zero_share_test": by_group, "series_per_group": counts,

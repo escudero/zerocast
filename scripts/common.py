@@ -1,8 +1,10 @@
 """Shared paths, periods and the M5 accuracy measure (WRMSSE) for the zerocast scripts.
 
 Periods (M5 day numbers, d_1 = 2011-01-29):
-  validation: d_1886..d_1913, the 28 days of the original M5 public leaderboard
-  test:       d_1914..d_1941, the 28 days of the original M5 private leaderboard
+  validation: d_1886..d_1913 (2016-03-28 to 2016-04-24)
+  test:       d_1914..d_1941 (2016-04-25 to 2016-05-22), the last 28 days in the data. This was
+              the public leaderboard period of the M5 competition; the final (private) 28 days
+              are not in the free copy.
 A model forecasting validation only sees days up to d_1885; for test, days up to d_1913.
 """
 import json

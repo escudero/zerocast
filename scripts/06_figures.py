@@ -7,6 +7,7 @@ Writes docs/media/*.png and data/output/video/figures.json.
 import matplotlib
 
 matplotlib.use("Agg")
+import matplotlib.dates
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -22,6 +23,7 @@ LABEL = {"last_week": "Repeat last week", "mean_28": "Mean of 28 days", "ets": "
          "chronos_bolt": "Chronos-Bolt small", "chronos2": "Chronos-2", "timesfm": "TimesFM 2.5",
          "lightgbm": "LightGBM"}
 LABEL.update({f"{k}_median": f"{v} (median)" for k, v in list(LABEL.items())})
+LABEL.update({f"{k}_rec": f"{LABEL[k]} + top-down" for k in ("chronos_bolt", "chronos2", "timesfm")})
 COLOR = {"baseline": "#a0aec0", "zero-shot": "#dd6b20", "trained": "#2b6cb0", "blend": "#6b46c1"}
 
 
@@ -38,20 +40,18 @@ def style(ax, grid="y"):
 
 def hero(r):
     t = pd.DataFrame(r["table"]).sort_values("test", ascending=False)
-    fig, ax = plt.subplots(figsize=(9, 4.8))
+    fig, ax = plt.subplots(figsize=(9, 5.4))
     y = np.arange(len(t))
     ax.barh(y, t["test"], color=[COLOR[k] for k in t["kind"]])
     for i, v in enumerate(t["test"]):
         ax.text(v + 0.01, i, f"{v:.3f}", va="center", fontsize=10)
     ax.set_yticks(y, [label(m) for m in t["model"]])
-    ax.axvline(r["m5_winner_test"], color="black", ls="--", lw=1)
-    ax.text(r["m5_winner_test"] - 0.01, len(t) - 0.4, f"M5 winner {r['m5_winner_test']:.3f}",
-            ha="right", fontsize=9)
     ax.set_xlabel("WRMSSE on the last 28 days (lower is better)")
     ax.set_title("Walmart sales, 30,490 product × store series: who forecasts better?")
     handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in COLOR.values()]
     ax.legend(handles, ["simple baseline", "pretrained, never saw M5", "trained on M5",
-                        "blend"], frameon=False, loc="lower right")
+                        "blend"], frameon=False, loc="upper center", ncol=4,
+              bbox_to_anchor=(0.4, -0.12), fontsize=9)
     style(ax, "x")
     fig.tight_layout()
     fig.savefig(MEDIA / "hero.png", dpi=DPI)
@@ -138,7 +138,8 @@ def daily(r):
             ax.text(dt, ax.get_ylim()[1], ev, rotation=90, fontsize=7, va="top", ha="right")
     ax.set_ylabel("Units sold per day, all stores (thousands)")
     ax.set_title("Total sales in the test period")
-    ax.legend(frameon=False, fontsize=8, loc="lower left")
+    ax.legend(frameon=False, fontsize=8, loc="upper center", ncol=4, bbox_to_anchor=(0.5, -0.1))
+    ax.xaxis.set_major_formatter(matplotlib.dates.DateFormatter("%b %d"))
     style(ax)
     fig.tight_layout()
     fig.savefig(MEDIA / "daily_total.png", dpi=DPI)
@@ -157,7 +158,7 @@ if __name__ == "__main__":
     daily(r)
 
     s = PERIODS["test"]
-    video = {"table": r["table"], "m5_winner": r["m5_winner_test"],
+    video = {"table": r["table"],
              "best_zero_shot": r["best_zero_shot_on_validation"], "series": {}}
     for kind, ex in r["examples"].items():
         i = ex["row"]

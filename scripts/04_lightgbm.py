@@ -21,7 +21,7 @@ import pandas as pd
 from common import H, OUT, PERIODS, RAW, SEED, load_sales, save_forecast, write_json
 
 # --- parameters -------------------------------------------------------------------------------
-TRAIN_DAYS = 540          # days of training rows before each period (RAM: 12 GB machine)
+TRAIN_DAYS = 365          # days of training rows before each period (RAM: 12 GB machine)
 LAGS = [28, 35, 42, 49, 56]
 WINDOWS = [7, 14, 28, 56, 112]
 PARAMS = dict(objective="tweedie", tweedie_variance_power=1.1, learning_rate=0.05,
@@ -46,9 +46,19 @@ def calendar_and_prices(ids):
     return cal, P
 
 
+FEATURES = (["item_id", "dept_id", "cat_id", "store_id", "state_id"]
+            + [f"lag_{k}" for k in LAGS] + [f"rmean_{w}" for w in WINDOWS]
+            + ["age", "wday", "month", "mday", "event_name_1", "event_type_1", "snap", "price",
+               "price_rel", "price_change"])
+
+
 def features(ids, y, cal, P, days):
-    """Feature table for every series and every day in `days` (1-based M5 day numbers)."""
+    """Feature matrix (float32) for every series and every day in `days` (1-based day numbers).
+
+    Rows are day-major: row = k * n_series + series. Filled in place to keep the RAM low."""
     n = len(ids)
+    X = np.empty((len(days) * n, len(FEATURES)), np.float32)
+    col = {f: j for j, f in enumerate(FEATURES)}
     csum = np.concatenate([np.zeros((n, 1), np.float32), np.cumsum(y, axis=1)], axis=1)
     started = np.argmax(y > 0, axis=1) + 1                      # first day with a sale
     item_mean_price = np.nanmean(P, axis=1)
@@ -56,56 +66,52 @@ def features(ids, y, cal, P, days):
                                                   "state_id"]}
     ev_name = pd.factorize(cal["event_name_1"])[0]
     ev_type = pd.factorize(cal["event_type_1"])[0]
-    snap = {s: cal[f"snap_{s}"].to_numpy() for s in ["CA", "TX", "WI"]}
     state = ids["state_id"].to_numpy()
-    blocks = []
-    for d in days:
+    snap = np.stack([cal[f"snap_{s}"].to_numpy() for s in ["CA", "TX", "WI"]])
+    st = np.select([state == "CA", state == "TX"], [0, 1], 2)
+    for k, d in enumerate(days):
         i = d - 1                                               # column of day d
-        f = {c: codes[c] for c in codes}
-        for k in LAGS:
-            f[f"lag_{k}"] = y[:, i - k]
+        r = slice(k * n, (k + 1) * n)
+        for c in codes:
+            X[r, col[c]] = codes[c]
+        for lag in LAGS:
+            X[r, col[f"lag_{lag}"]] = y[:, i - lag]
         for w in WINDOWS:
-            f[f"rmean_{w}"] = (csum[:, i - 28 + 1] - csum[:, i - 28 + 1 - w]) / w
-        f["age"] = d - started
-        f["wday"] = np.full(n, cal.loc[d, "wday"])
-        f["month"] = np.full(n, cal.loc[d, "month"])
-        f["mday"] = np.full(n, int(cal.loc[d, "date"][-2:]))
-        f["event_name_1"] = np.full(n, ev_name[i])
-        f["event_type_1"] = np.full(n, ev_type[i])
-        f["snap"] = np.select([state == "CA", state == "TX"], [snap["CA"][i], snap["TX"][i]],
-                              snap["WI"][i])
-        f["price"] = P[:, i]
-        f["price_rel"] = P[:, i] / item_mean_price
-        f["price_change"] = P[:, i] / P[:, i - 7] - 1
-        f["day"] = np.full(n, d)
-        f["row"] = np.arange(n)
-        blocks.append(pd.DataFrame({k: np.asarray(v, np.int32 if k in CATS + ["age", "wday",
-                                    "month", "mday", "snap", "day", "row"] else np.float32)
-                                    for k, v in f.items()}))
-    return pd.concat(blocks, ignore_index=True)
+            X[r, col[f"rmean_{w}"]] = (csum[:, i - 28 + 1] - csum[:, i - 28 + 1 - w]) / w
+        X[r, col["age"]] = d - started
+        X[r, col["wday"]] = cal.loc[d, "wday"]
+        X[r, col["month"]] = cal.loc[d, "month"]
+        X[r, col["mday"]] = int(cal.loc[d, "date"][-2:])
+        X[r, col["event_name_1"]] = ev_name[i]
+        X[r, col["event_type_1"]] = ev_type[i]
+        X[r, col["snap"]] = snap[st, i]
+        X[r, col["price"]] = P[:, i]
+        X[r, col["price_rel"]] = P[:, i] / item_mean_price
+        X[r, col["price_change"]] = P[:, i] / P[:, i - 7] - 1
+    return X
 
 
 def fit_predict(ids, y, cal, P, start, rounds=None):
+    n = len(ids)
     train_days = np.arange(start - TRAIN_DAYS, start)
-    tr = features(ids, y, cal, P, train_days)
-    target = y[tr["row"].to_numpy(), tr["day"].to_numpy() - 1]
-    keep = tr["age"].to_numpy() >= 0                            # skip days before the launch
-    X = tr.drop(columns=["day", "row"])[keep]
-    ds = lgb.Dataset(X, target[keep], categorical_feature=CATS, free_raw_data=True)
-    del tr
-    te = features(ids, y, cal, P, np.arange(start, start + H))
-    Xte = te.drop(columns=["day", "row"])
+    X = features(ids, y, cal, P, train_days)
+    target = y[:, train_days - 1].T.ravel()                     # day-major, like X
+    keep = X[:, FEATURES.index("age")] >= 0                     # skip days before the launch
+    ds = lgb.Dataset(X[keep], target[keep], feature_name=FEATURES, categorical_feature=CATS,
+                     free_raw_data=True)
+    ds.construct()
+    del X, target, keep
+    Xte = features(ids, y, cal, P, np.arange(start, start + H))
     if rounds is None:   # early stopping on the period itself: only allowed for validation
-        yte = y[te["row"].to_numpy(), te["day"].to_numpy() - 1]
-        dv = lgb.Dataset(Xte, yte, categorical_feature=CATS, reference=ds)
+        yte = y[:, start - 1: start - 1 + H].T.ravel()
+        dv = lgb.Dataset(Xte, yte, reference=ds)
         model = lgb.train(PARAMS, ds, MAX_ROUNDS, valid_sets=[dv],
                           callbacks=[lgb.early_stopping(100), lgb.log_evaluation(100)])
         rounds = model.best_iteration
     else:
         model = lgb.train(PARAMS, ds, rounds)
     pred = model.predict(Xte, num_iteration=rounds)
-    f = np.zeros((len(ids), H), np.float32)
-    f[te["row"].to_numpy(), te["day"].to_numpy() - start] = pred
+    f = pred.reshape(H, n).T.astype(np.float32)
     imp = dict(zip(model.feature_name(), model.feature_importance("gain").round(1)))
     return f, rounds, imp
 
