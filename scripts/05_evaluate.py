@@ -21,7 +21,8 @@ from common import (H, OUT, PERIODS, RAW, SEED, WRMSSE, load_forecast, load_sale
 
 # --- parameters -------------------------------------------------------------------------------
 BASELINES = ["last_week", "mean_28", "ets"]
-ZERO_SHOT = ["chronos_bolt", "chronos2", "timesfm"]
+ZERO_SHOT = ["chronos_bolt", "chronos2", "timesfm",
+             "chronos_bolt_median", "chronos2_median", "timesfm_median"]
 TRAINED = ["lightgbm"]
 ZERO_BINS = [0, 0.5, 0.8, 0.95, 1.01]     # share of zero-sale days in the last year
 M5_WINNER = 0.520                         # private leaderboard, same test period
