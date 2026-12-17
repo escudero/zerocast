@@ -1,0 +1,18 @@
+# environment
+.venv/
+__pycache__/
+*.pyc
+
+# downloaded data (see README, "How to reproduce")
+data/raw/
+
+# everything the pipeline writes; the showcase media lives in docs/media/
+data/output/
+
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
+
+# generated videos are never committed
+*.mp4
