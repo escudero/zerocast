@@ -1,8 +1,33 @@
-# Forecasting sales: TimesFM with top-down reconciliation or LightGBM?
+# Sales forecasting: when do neural networks beat LightGBM?
 
 **zerocast** · A personal study by [Claudio Escudero](https://claudioescudero.com) · [Português](README.pt-BR.md)
 
-I asked TimesFM to forecast department sales too. When I scaled product forecasts to match those totals, the error fell from **1.148 to 0.668**. The network weights stayed the same. LightGBM trained on Walmart data still won at **0.618**. The same calculation helped Chronos-2 and Chronos-Bolt.
+LightGBM with prices, calendar and product IDs won on Walmart sales. When I gave four models only the last 112 days of sales, that round's LightGBM finished last. N-BEATS reduced error by **10.2%** relative to it.
+
+![Test WRMSSE. Original LightGBM wins at 0.6180. With 112 days of sales only, N-BEATS wins at 0.7935.](docs/media/comparison.png)
+
+[Scores by level and period](docs/media/challengers.csv) · [Neural training](scripts/07_challengers.py) · [Chronos-2 with calendar](scripts/07b_calendar.py)
+
+## What does each algorithm do with 16 weeks of sales?
+
+I trained three compact PyTorch variants from scratch to predict the next 28 days for each product in each store. That's 30,490 series. I gave this round's LightGBM the same input window.
+
+| Algorithm | How it uses the 16 weeks | Validation | Test | Test: product × store |
+|---|---|---:|---:|---:|
+| N-BEATS | Each block explains part of the history and passes the residual to the next. I add the three forecasts. | 0.8253 | **0.7935** | 0.8377 |
+| N-HiTS | Pools over 7, 2 and 1 days. Interpolation turns the coarser forecasts back into daily values. | 0.8361 | 0.7947 | **0.8362** |
+| PatchTST | Splits the series into 15 overlapping two-week patches a week apart. Attention connects the patches. | 0.8631 | 0.8364 | 0.8399 |
+| Sales-only LightGBM | Uses recent same-weekday sales, rolling averages and the forecast horizon. | 0.8918 | 0.8834 | 0.8429 |
+
+Validation picked N-BEATS. It beat N-HiTS by just 0.0012 on test. Averaging the three networks scored 0.8050. With one test window and one seed, I wouldn't count on that small lead holding up.
+
+The networks used 1,200 AdamW updates with batches of 256 normalized windows. LightGBM used 50,000 windows, one row per horizon and 156 rounds with Tweedie loss. Each fit sampled from the last 365 eligible forecast origins. Features and training budgets also changed from the original LightGBM. I can't attribute its advantage to calendar inputs alone.
+
+## What if Chronos-2 knows the date?
+
+I kept product shares fixed and changed only the forecasts for the 70 store and department totals. I supplied weekday, day of month, an event flag and the state's SNAP benefit calendar. Without fine-tuning, error fell from **0.6900 to 0.6583**. That beat reconciled TimesFM (0.6680) but remained 6.5% above the original LightGBM (0.6180).
+
+I reused the original dates after seeing the first results. This is an exploratory comparison. The chart below shows the original experiment before adding calendar inputs to Chronos-2.
 
 ![M5 test WRMSSE: direct LightGBM 0.618; after top-down reconciliation, TimesFM 0.668, Chronos-2 0.690 and Chronos-Bolt 0.725.](docs/media/scales.png)
 
@@ -107,6 +132,10 @@ python scripts/03b_reconcile.py     # top-down with the same models (~5 min)
 python scripts/04_lightgbm.py       # LightGBM, validation and test (~5 min)
 python scripts/05_evaluate.py       # WRMSSE, levels, groups (~2 min)
 python scripts/06_figures.py        # README images and video data (~1 min)
+python scripts/07_challengers.py    # N-BEATS, N-HiTS, PatchTST, LightGBM (~5 min)
+python scripts/07b_calendar.py      # Chronos-2 + SNAP (~1 min)
+python scripts/08_compare.py        # WRMSSE
+python scripts/09_scoreboard.py     # comparison.png
 ```
 
 Times from a 16-thread laptop. Per period: Chronos-2 21–28 min, Chronos-Bolt 6–7 min, TimesFM 2.5 486 min (val), 66 min (test). `03_foundation.py chronos_bolt` runs a single model. Each script has its parameters at the top.
@@ -124,6 +153,10 @@ Each script is one step and reads only what the previous steps wrote.
 | [`04_lightgbm.py`](scripts/04_lightgbm.py) | Builds the features and trains one model for validation and one for test. | **LightGBM**, Tweedie loss, direct multi-horizon model (lags ≥ 28 days), rolling means, early stopping | `data/output/forecasts/`, `lightgbm_log.json` |
 | [`05_evaluate.py`](scripts/05_evaluate.py) | Scores everything, picks on validation, and breaks the error down by level, by share of zero days and by day. | **WRMSSE** (12 levels), RMSSE, head-to-head per series | `data/output/results.json` |
 | [`06_figures.py`](scripts/06_figures.py) | Draws the README images and saves the series for the video. | matplotlib | `docs/media/*.png`, `docs/media/*.csv`, `data/output/video/` |
+| [`07_challengers.py`](scripts/07_challengers.py) | 112 → 28 | N-BEATS, N-HiTS, PatchTST, LightGBM | `data/output/forecasts/`, `challenger_seconds.json` |
+| [`07b_calendar.py`](scripts/07b_calendar.py) | 70 × 28 | Chronos-2 + SNAP, top-down | `data/output/forecasts/chronos2_calendar_*` |
+| [`08_compare.py`](scripts/08_compare.py) | 9 × 2 | WRMSSE | `docs/media/challengers.csv` |
+| [`09_scoreboard.py`](scripts/09_scoreboard.py) | CSV → PNG | matplotlib | `docs/media/comparison*.png` |
 | [`common.py`](scripts/common.py) | Shared code: paths, periods, model revisions, loading and the WRMSSE. | Sparse aggregation matrix (SciPy) | — |
 
 `data/` is not in git. Running the scripts rebuilds it.
@@ -137,3 +170,4 @@ Each script is one step and reads only what the previous steps wrote.
 - **Chronos-2 and Chronos-Bolt:** Amazon, Apache 2.0. Ansari et al., *Chronos: Learning the Language of Time Series*, TMLR 2024; *Chronos-2: From Univariate to Universal Forecasting*, 2025.
 - **TimesFM 2.5:** Google Research, Apache 2.0. Das et al., *A decoder-only foundation model for time-series forecasting*, ICML 2024.
 - **LightGBM:** Ke et al., NeurIPS 2017. **statsforecast:** Nixtla.
+- **[N-BEATS](https://arxiv.org/abs/1905.10437)** (Oreshkin et al., ICLR 2020), **[N-HiTS](https://arxiv.org/abs/2201.12886)** (Challu et al., AAAI 2023), **[PatchTST](https://arxiv.org/abs/2211.14730)** (Nie et al., ICLR 2023).

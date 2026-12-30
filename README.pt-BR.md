@@ -1,8 +1,33 @@
-# Previsão de vendas: TimesFM com reconciliação top-down ou LightGBM?
+# Previsão de vendas: quando as redes neurais superam o LightGBM?
 
 **zerocast** · Estudo de [Claudio Escudero](https://claudioescudero.com) · [English](README.md)
 
-Pedi ao TimesFM que previsse também as vendas de cada departamento. Ao ajustar as previsões dos produtos a esses totais, o erro caiu de **1,148 para 0,668**. Os pesos da rede ficaram iguais. O LightGBM treinado no Walmart ainda ganhou, com **0,618**. A mesma conta ajudou o Chronos-2 e o Chronos-Bolt.
+O LightGBM com preços, calendário e identificação dos produtos ganhou no Walmart. Quando dei a quatro modelos apenas os últimos 112 dias de vendas, o LightGBM dessa rodada ficou em último. O N-BEATS reduziu o erro em **10,2%** em relação a ele.
+
+![WRMSSE no teste. LightGBM original vence com 0,6180. Entre os modelos com 112 dias de vendas, N-BEATS vence com 0,7935.](docs/media/comparison-pt.png)
+
+[Resultados por nível e período](docs/media/challengers.csv) · [Treino das redes](scripts/07_challengers.py) · [Chronos-2 com calendário](scripts/07b_calendar.py)
+
+## O que cada algoritmo faz com 16 semanas de vendas?
+
+Treinei três versões compactas em PyTorch, do zero, para prever os próximos 28 dias de cada produto em cada loja. São 30.490 séries. Mantive a mesma janela de entrada para o LightGBM desta rodada.
+
+| Algoritmo | Como usa as 16 semanas | Validação | Teste | Teste: produto × loja |
+|---|---|---:|---:|---:|
+| N-BEATS | Cada bloco explica parte do histórico. O próximo recebe o que sobrou. Somo as previsões dos três blocos. | 0,8253 | **0,7935** | 0,8377 |
+| N-HiTS | Agrupa dias em blocos de 7, 2 e 1. Interpola as previsões mais espaçadas para voltar à escala diária. | 0,8361 | 0,7947 | **0,8362** |
+| PatchTST | Divide a série em 15 trechos de duas semanas, com uma semana de sobreposição. A atenção relaciona esses trechos. | 0,8631 | 0,8364 | 0,8399 |
+| LightGBM só com vendas | Usa vendas do mesmo dia da semana, médias móveis e a distância até o dia previsto. | 0,8918 | 0,8834 | 0,8429 |
+
+A validação apontou o N-BEATS. No teste, a diferença para o N-HiTS foi de apenas 0,0012. A média das três redes ficou em 0,8050. Usei uma única janela de teste e uma seed, então não trataria essa diferença pequena como uma vantagem garantida.
+
+As redes usaram 1.200 passos de AdamW com lotes de 256 janelas normalizadas. O LightGBM usou 50 mil janelas, uma linha por horizonte e 156 rodadas com perda Tweedie. Cada treino amostrou entre as últimas 365 datas possíveis. Mudei também os atributos e o orçamento de treino em relação ao LightGBM original. Não dá para atribuir toda a diferença à ausência do calendário.
+
+## E se o Chronos-2 souber que dia é?
+
+Mantive as proporções dos produtos e mudei só a previsão dos 70 totais de loja e departamento. Passei ao Chronos-2 o dia da semana, o dia do mês, a presença de evento e o calendário estadual do benefício alimentar SNAP. Sem ajustar os pesos, o erro caiu de **0,6900 para 0,6583**. Passou o TimesFM ajustado (0,6680), mas ficou 6,5% acima do LightGBM original (0,6180).
+
+Reaproveitei as datas da primeira rodada depois de conhecer seus resultados. É uma comparação exploratória. A imagem abaixo mostra o experimento original, antes de acrescentar o calendário ao Chronos-2.
 
 ![WRMSSE no teste M5: LightGBM direto 0,618; após reconciliação top-down, TimesFM 0,668, Chronos-2 0,690 e Chronos-Bolt 0,725.](docs/media/scales-pt.png)
 
@@ -107,6 +132,10 @@ python scripts/03b_reconcile.py     # top-down com os mesmos modelos (~5 min)
 python scripts/04_lightgbm.py       # LightGBM, validação e teste (~5 min)
 python scripts/05_evaluate.py       # WRMSSE, níveis, grupos (~2 min)
 python scripts/06_figures.py        # imagens do README e dados do vídeo (~1 min)
+python scripts/07_challengers.py    # N-BEATS, N-HiTS, PatchTST, LightGBM (~5 min)
+python scripts/07b_calendar.py      # Chronos-2 + SNAP (~1 min)
+python scripts/08_compare.py        # WRMSSE
+python scripts/09_scoreboard.py     # comparison.png
 ```
 
 Tempos num notebook com 16 threads. Por período: Chronos-2 de 21 a 28 min, Chronos-Bolt de 6 a 7 min, TimesFM 2.5 486 min na validação e 66 min no teste. Cada script tem os parâmetros no topo.
@@ -124,6 +153,10 @@ Cada script é uma etapa e só lê o que as etapas anteriores gravaram.
 | [`04_lightgbm.py`](scripts/04_lightgbm.py) | Monta as features e treina um modelo para a validação e outro para o teste. | **LightGBM**, loss Tweedie, modelo direto para vários horizontes (lags ≥ 28 dias), médias móveis, early stopping | `data/output/forecasts/`, `lightgbm_log.json` |
 | [`05_evaluate.py`](scripts/05_evaluate.py) | Mede tudo, escolhe na validação e separa o erro por nível, pela parte de dias sem venda e por dia. | **WRMSSE** (12 níveis), RMSSE, confronto série a série | `data/output/results.json` |
 | [`06_figures.py`](scripts/06_figures.py) | Desenha as imagens do README e grava as séries do vídeo. | matplotlib | `docs/media/*.png`, `docs/media/*.csv`, `data/output/video/` |
+| [`07_challengers.py`](scripts/07_challengers.py) | 112 → 28 | N-BEATS, N-HiTS, PatchTST, LightGBM | `data/output/forecasts/`, `challenger_seconds.json` |
+| [`07b_calendar.py`](scripts/07b_calendar.py) | 70 × 28 | Chronos-2 + SNAP, top-down | `data/output/forecasts/chronos2_calendar_*` |
+| [`08_compare.py`](scripts/08_compare.py) | 9 × 2 | WRMSSE | `docs/media/challengers.csv` |
+| [`09_scoreboard.py`](scripts/09_scoreboard.py) | CSV → PNG | matplotlib | `docs/media/comparison*.png` |
 | [`common.py`](scripts/common.py) | Código comum: caminhos, períodos, revisões dos modelos, leitura e o WRMSSE. | Matriz esparsa de agregação (SciPy) | — |
 
 `data/` não está no git. Rodar os scripts recria a pasta.
@@ -137,3 +170,4 @@ Cada script é uma etapa e só lê o que as etapas anteriores gravaram.
 - **Chronos-2 e Chronos-Bolt:** Amazon, Apache 2.0. Ansari et al., *Chronos: Learning the Language of Time Series*, TMLR 2024; *Chronos-2: From Univariate to Universal Forecasting*, 2025.
 - **TimesFM 2.5:** Google Research, Apache 2.0. Das et al., *A decoder-only foundation model for time-series forecasting*, ICML 2024.
 - **LightGBM:** Ke et al., NeurIPS 2017. **statsforecast:** Nixtla.
+- **[N-BEATS](https://arxiv.org/abs/1905.10437)** (Oreshkin et al., ICLR 2020), **[N-HiTS](https://arxiv.org/abs/2201.12886)** (Challu et al., AAAI 2023), **[PatchTST](https://arxiv.org/abs/2211.14730)** (Nie et al., ICLR 2023).
