@@ -48,28 +48,30 @@ def style(ax, grid="y"):
 
 
 def scales(r):
-    """Compare the same three transformations for each set of weights."""
+    """Compare direct LightGBM predictions with three reconciled forecasts."""
     scores = pd.DataFrame(r["table"]).set_index("model")["test"]
     for pt in [False, True]:
         dark, white = "#101833", "#f5f4ed"
-        fig = plt.figure(figsize=(10, 4.4), facecolor=dark)
+        fig = plt.figure(figsize=(10, 5.2), facecolor=dark)
         fig.text(
             0.045,
             0.86,
-            "O que mudou o erro do M5?" if pt else "What moved the M5 score?",
+            "Qual modelo errou menos no Walmart?"
+            if pt
+            else "Which model forecast Walmart sales best?",
             color=white,
             fontsize=22,
             weight="bold",
         )
         cols = (
-            ["Mediana", "Média dos quantis", "Top-down"]
+            ["Mediana", "Média dos quantis", "Erro final"]
             if pt
-            else ["Median", "Quantile average", "Top-down"]
+            else ["Median", "Quantile average", "Final error"]
         )
         for x, title in zip([0.41, 0.64, 0.87], cols):
             fig.text(x, 0.71, title, color=white, fontsize=13, ha="center")
         for i, m in enumerate(["timesfm", "chronos2", "chronos_bolt"]):
-            y = 0.55 - i * 0.16
+            y = 0.47 - i * 0.14
             fig.text(0.045, y, LABEL[m], fontsize=14, color=white, weight="bold")
             for j, (x, suffix) in enumerate(zip([0.41, 0.64, 0.87], ["_median", "", "_rec"])):
                 val = f"{scores[m + suffix]:.4f}"
@@ -85,18 +87,31 @@ def scales(r):
                 )
                 if j < 2:
                     fig.text(x + 0.115, y, "→", color="#99a9bf", fontsize=17, ha="center")
+        fig.text(0.045, 0.60, "LightGBM", fontsize=14, color=white, weight="bold")
         fig.text(
-            0.045,
-            0.07,
-            "WRMSSE  /  menor é melhor" if pt else "WRMSSE  /  lower is better",
+            0.525,
+            0.60,
+            "Previsão direta" if pt else "Direct forecast",
+            ha="center",
             color=white,
-            fontsize=12,
+            fontsize=14,
         )
         fig.text(
             0.87,
-            0.07,
-            f"LightGBM   {scores['lightgbm']:.4f}".replace(".", "," if pt else "."),
+            0.60,
+            f"{scores['lightgbm']:.4f}".replace(".", "," if pt else "."),
             ha="center",
+            color="#69d9f5",
+            fontsize=18,
+            family="monospace",
+            weight="bold",
+        )
+        fig.text(
+            0.045,
+            0.055,
+            "WRMSSE no teste M5 · menor é melhor · top-down nos três modelos pré-treinados"
+            if pt
+            else "M5 test WRMSSE · lower is better · top-down for the three pretrained models",
             color=white,
             fontsize=12,
         )

@@ -4,7 +4,7 @@
 
 Pedi ao TimesFM que previsse também as vendas de cada departamento. Ao ajustar as previsões dos produtos a esses totais, o erro caiu de **1,148 para 0,668**. Os pesos da rede ficaram iguais. O LightGBM treinado no Walmart ainda ganhou, com **0,618**. A mesma conta ajudou o Chronos-2 e o Chronos-Bolt.
 
-![Erro WRMSSE no teste. Após a reconciliação, TimesFM chega a 0,668, Chronos-2 a 0,690 e Chronos-Bolt a 0,725.](docs/media/scales-pt.png)
+![WRMSSE no teste M5: LightGBM direto 0,618; após reconciliação top-down, TimesFM 0,668, Chronos-2 0,690 e Chronos-Bolt 0,725.](docs/media/scales-pt.png)
 
 [Reconciliação em Python](scripts/03b_reconcile.py) · [Treino do LightGBM](scripts/04_lightgbm.py) · [Todos os resultados](docs/media/scores.csv)
 

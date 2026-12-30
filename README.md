@@ -4,7 +4,7 @@
 
 I asked TimesFM to forecast department sales too. When I scaled product forecasts to match those totals, the error fell from **1.148 to 0.668**. The network weights stayed the same. LightGBM trained on Walmart data still won at **0.618**. The same calculation helped Chronos-2 and Chronos-Bolt.
 
-![Test WRMSSE after reconciliation: TimesFM 0.668, Chronos-2 0.690 and Chronos-Bolt 0.725.](docs/media/scales.png)
+![M5 test WRMSSE: direct LightGBM 0.618; after top-down reconciliation, TimesFM 0.668, Chronos-2 0.690 and Chronos-Bolt 0.725.](docs/media/scales.png)
 
 [Reconciliation in Python](scripts/03b_reconcile.py) · [LightGBM training](scripts/04_lightgbm.py) · [All scores](docs/media/scores.csv)
 
