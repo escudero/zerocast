@@ -2,46 +2,120 @@
 
 **zerocast** · A personal study by [Claudio Escudero](https://claudioescudero.com) · [Português](README.pt-BR.md)
 
-LightGBM with prices, calendar and product IDs won on Walmart sales. When I gave four models only the last 112 days of sales, that round's LightGBM finished last. N-BEATS reduced error by **10.2%** relative to it.
+How many units of each product will a store sell each day for the next four weeks? I set aside 28 days of actual sales for 3,049 products across ten Walmart stores to check the forecasts.
+
+LightGBM appears twice in the chart because I trained it two ways:
+
+- **With sales, prices and a calendar**, LightGBM had the lowest overall error in the study. It also knew which product and store each sale came from.
+- **With just 16 weeks of sales per forecast**, LightGBM finished behind all three neural networks I trained. N-BEATS scored **10.2% lower** than this version of LightGBM.
+
+I used the scoring rule from the M5 forecasting competition. It measures error at 12 levels, from a single product in one store to total sales across all ten stores. **Lower scores mean better forecasts.**
 
 ![Test WRMSSE. Original LightGBM wins at 0.6180. With 112 days of sales only, N-BEATS wins at 0.7935.](docs/media/comparison.png)
 
-[Scores by level and period](docs/media/challengers.csv) · [Neural training](scripts/07_challengers.py) · [Chronos-2 with calendar](scripts/07b_calendar.py)
+[See the scores for both comparisons](docs/media/challengers.csv)
 
 ## What does each algorithm do with 16 weeks of sales?
 
-I trained three compact PyTorch variants from scratch to predict the next 28 days for each product in each store. That's 30,490 series. I gave this round's LightGBM the same input window.
+To forecast sales for a Sunday, I'd start by looking at previous Sundays. That's one of the clues I gave LightGBM. I gave the neural networks the 112 daily sales figures in order and let them find their own patterns.
 
-| Algorithm | How it uses the 16 weeks | Validation | Test | Test: product × store |
-|---|---|---:|---:|---:|
-| N-BEATS | Each block explains part of the history and passes the residual to the next. I add the three forecasts. | 0.8253 | **0.7935** | 0.8377 |
-| N-HiTS | Pools over 7, 2 and 1 days. Interpolation turns the coarser forecasts back into daily values. | 0.8361 | 0.7947 | **0.8362** |
-| PatchTST | Splits the series into 15 overlapping two-week patches a week apart. Attention connects the patches. | 0.8631 | 0.8364 | 0.8399 |
-| Sales-only LightGBM | Uses recent same-weekday sales, rolling averages and the forecast horizon. | 0.8918 | 0.8834 | 0.8429 |
+| Algorithm | How it makes a forecast |
+|---|---|
+| **N-BEATS** | Works in three stages. The first finds patterns in past sales. The next two look for what earlier stages missed. I add the three forecasts together. |
+| **N-HiTS** | Starts with each week's peak sales, then looks for patterns over pairs of days and finally individual days. |
+| **PatchTST** | Compares two-week stretches of sales to find recurring patterns. The first covers weeks 1 and 2, the next covers weeks 2 and 3, and so on. |
+| **LightGBM** | Combines decision trees. For a Sunday forecast, it uses sales on the last four Sundays on record, recent sales averages and the number of days until that Sunday. |
 
-Validation picked N-BEATS. It beat N-HiTS by just 0.0012 on test. Averaging the three networks scored 0.8050. With one test window and one seed, I wouldn't count on that small lead holding up.
+## Can I get the store total right and still order the wrong stock?
 
-The networks used 1,200 AdamW updates with batches of 256 normalized windows. LightGBM used 50,000 windows, one row per horizon and 156 rounds with Tweedie loss. Each fit sampled from the last 365 eligible forecast origins. Features and training budgets also changed from the original LightGBM. I can't attribute its advantage to calendar inputs alone.
+If I forecast ten bags of coffee too many and ten bags of rice too few, the total number of units comes out exactly right. If I use that forecast to restock, I could end up with extra coffee and an empty rice shelf.
 
-## What if Chronos-2 knows the date?
+So I also checked the error for individual products in each store. Here's how that changes the ranking among the four sales-only models:
 
-I kept product shares fixed and changed only the forecasts for the 70 store and department totals. I supplied weekday, day of month, an event flag and the state's SNAP benefit calendar. Without fine-tuning, error fell from **0.6900 to 0.6583**. That beat reconciled TimesFM (0.6680) but remained 6.5% above the original LightGBM (0.6180).
+| Algorithm | Overall test error | Error by product and store |
+|---|---:|---:|
+| N-BEATS | **0.7935** | 0.8377 |
+| N-HiTS | 0.7947 | **0.8362** |
+| PatchTST | 0.8364 | 0.8399 |
+| Sales-only LightGBM | 0.8834 | 0.8429 |
 
-I reused the original dates after seeing the first results. This is an exploratory comparison. The chart below shows the original experiment before adding calendar inputs to Chronos-2.
+**N-BEATS** won overall by just 0.0012. For a restocking decision, I'd look at the last column, where **N-HiTS** had a slight edge. With only four weeks of test data, I'd run the comparison in other months before choosing between them.
 
-![M5 test WRMSSE: direct LightGBM 0.618; after top-down reconciliation, TimesFM 0.668, Chronos-2 0.690 and Chronos-Bolt 0.725.](docs/media/scales.png)
+I also changed how I trained LightGBM between the two rounds. I can't tell how much of the original model's advantage came from prices or the calendar alone.
 
-[Reconciliation in Python](scripts/03b_reconcile.py) · [LightGBM training](scripts/04_lightgbm.py) · [All scores](docs/media/scores.csv)
+[See how I trained the four models](scripts/07_challengers.py) · [See LightGBM with prices and calendar data](scripts/04_lightgbm.py)
 
-## 1. Where did a third of the sales go?
+## Why was my first TimesFM forecast so low?
 
-Imagine a hundred products that each sell one unit on two days out of ten. Each product's median is zero. Adding the medians, I'd expect no sales. Going by historical averages, I'd expect twenty units.
+I also tried three pretrained models: TimesFM 2.5, Chronos-2 and Chronos-Bolt. I gave each one 512 days of sales for each product in each store, with no additional training on Walmart data. The first problem showed up when I added the forecasts together.
 
-Across Walmart's 30,490 series, the TimesFM medians added up to just 69% of the units sold on test. I averaged nine quantiles instead, from the 10th to the 90th percentile. That approximates the mean but leaves out the tails. I got to 84% of units sold. Still short.
+Imagine a store that sells one pack of cookies on Tuesday, one on Friday and none on the other eight days of a ten-day period. The median is zero. Now imagine a hundred products selling at that rate. Their medians still add up to zero, but the store sells **20 units a day on average**.
 
-## 2. How do you reconcile 30,490 forecasts with 70 totals?
+For every 100 units the ten stores sold over the 28 test days, TimesFM predicted roughly:
 
-I ran the same model at two scales. First, one product per store. Then, the total for each department in each store. For each day I kept each product's predicted share but replaced the sum with the department forecast.
+- **69 units** when I used the median for each product.
+- **84 units** when I averaged the nine estimates the model gave me for each product and day, from low to high.
+- **95 units** when I also asked it to forecast department totals and scaled the product forecasts to match.
+
+Those figures describe total sales volume. On the M5 scorecard, TimesFM's error fell from **1.8827 to 0.6680**. I tried the same three approaches with both Amazon models.
+
+![TimesFM's error fell from 1.8827 to 1.1480 and then to 0.6680. After the department adjustment, Chronos-2 without a calendar scored 0.6900 and Chronos-Bolt 0.7253. Original LightGBM scored 0.6180.](docs/media/scales.png)
+
+### When the adjustment made a product forecast worse
+
+On May 8 at a Texas store, the forecasts for one department's products added up to 311 units. Asked about the department as a whole, TimesFM predicted 410. I increased every product forecast by the same proportion, about 32%. That's the *top-down* adjustment.
+
+For one product, the forecast went from 24 units to 31. **The store sold 19.** The weighted average error across products and stores also rose slightly, from 0.8313 to 0.8392. The overall score improved thanks to better forecasts for [store, state and department totals](docs/media/levels.png).
+
+[Follow two products](docs/media/examples.png) · [What if a product rarely sells?](docs/media/zeros.png) · [See the adjustment in Python](scripts/03b_reconcile.py)
+
+## How much did a calendar help Chronos-2?
+
+In the previous run, Chronos-2 only saw sales. This time I added a calendar when forecasting department totals. I kept each product's share of those totals fixed. The model now knew the weekday, the day of the month, whether an event was scheduled and each state's SNAP benefit dates.
+
+The error fell from **0.6900 to 0.6583**. Chronos-2 overtook TimesFM (0.6680) to become the best pretrained model in this study. Its error was still 6.5% higher than the original LightGBM's (0.6180).
+
+[See how I added the calendar](scripts/07b_calendar.py)
+
+## Which Sunday would I need more stock for?
+
+TimesFM expected the ten stores to sell more on Mother's Day. LightGBM picked the following Sunday. Both forecasts used sales through April 24, 2016.
+
+![TimesFM expects more sales on May 8 than May 15. LightGBM gets the direction right but undershoots the peak.](docs/media/hero.png)
+
+| Sunday | Units sold | Adjusted TimesFM 2.5 | Original LightGBM |
+|---|---:|---:|---:|
+| May 8 · Mother's Day | 45,609 | 52,257 | 44,292 |
+| May 15 | 59,921 | 50,968 | 52,532 |
+
+The stores sold **14,312 more units** on the second Sunday. LightGBM got the direction right but still fell **7,389 units short** of actual sales on May 15.
+
+[Check the daily forecasts](docs/media/daily.csv) · [Browse all 14 scores from the first round](docs/media/scores.csv)
+
+<details>
+<summary>How I trained the models and checked the forecasts</summary>
+
+**Dates.** I used March 28 to April 24, 2016 to choose model settings (validation) and April 25 to May 22 to measure the results (test). I'd already seen some test scores when I decided to investigate the totals and run the additional comparisons. These are exploratory results from the same period. The available data end before the competition's private scoring period.
+
+**Scoring.** I used M5's WRMSSE. For each series I divided the mean squared forecast error by the mean squared daily change since its first sale, then took the square root. Within each level I weighted series by revenue over the preceding 28 days. I averaged the 12 level scores. The result isn't a percentage.
+
+**Original LightGBM.** I trained one model across all ten stores with 365 days of examples and earlier history for rolling averages. Each round adds a tree to correct errors left by earlier trees. I chose 156 rounds on validation with Tweedie loss. I used weekly prices from the dataset, including those for the forecast period.
+
+To forecast Sunday, May 22, I used sales from five Sundays: April 24, 17, 10 and 3, and March 27. Those are lags of 28, 35, 42, 49 and 56 days. That let me forecast four weeks at once without feeding one week's predictions into the next.
+
+**Models using 112 days of history per forecast.** I trained compact versions of all three networks from scratch in PyTorch with seed 7 and 1,200 AdamW updates in batches of 256 normalized windows. LightGBM used 50,000 windows, one row per forecast day and 156 rounds with Tweedie loss. For each fit I sampled examples from the last 365 eligible start dates.
+
+| Algorithm | Validation | Test |
+|---|---:|---:|
+| N-BEATS | 0.8253 | 0.7935 |
+| N-HiTS | 0.8361 | 0.7947 |
+| PatchTST | 0.8631 | 0.8364 |
+| Mean of the three networks | 0.8387 | 0.8050 |
+| Sales-only LightGBM | 0.8918 | 0.8834 |
+
+**Pretrained models.** I used nine quantiles, from the 10th through the 90th percentile, for each of the 30,490 product and store combinations. For the *top-down* adjustment, I made a second forecast for each of seven departments in each store, or 70 totals per day. I can't verify whether the authors used M5 during pretraining.
+
+In the May 8 example at store `TX_3`, I divided the `HOBBIES_1` department forecast (410.42) by the sum of the product forecasts (310.53). I multiplied each forecast by that factor, about 1.322. The forecast for `HOBBIES_1_158` went from 23.64 to 31.24.
 
 ```python
 # One department, one store, one day. Leave all-zero forecasts alone.
@@ -49,52 +123,14 @@ if products.sum() > 0:
     products = products * (department_total / products.sum())
 ```
 
-On **May 8** at `TX_3`, product forecasts in `HOBBIES_1` added up to 310.53 units. TimesFM predicted 410.42 for the department. I multiplied the forecasts by **1.322**. The prediction for `HOBBIES_1_158` went from 23.64 to 31.24. The store sold **19**.
+**First round.** TimesFM had the lowest validation error among the pretrained models without calendar inputs. A 50/50 blend of TimesFM and LightGBM won validation (0.5261), but it finished behind LightGBM alone on test (0.6199 versus 0.6180).
 
-The correction went the wrong way for that product. Even across all products, the product-by-store error rose slightly, from 0.831 to 0.839. The gain came from the [aggregate levels of M5](docs/media/levels.png).
-
-## 3. How does LightGBM forecast four weeks without tomorrow's sales?
-
-I trained one tree model across all stores. Each round adds a tree to reduce the loss left by earlier trees. I chose Tweedie loss for the combination of frequent zeros and occasional large sales. Validation picked 156 rounds.
-
-To forecast **May 22**, the last test day, I used sales from April 24, 17, 10 and 3 and March 27. Those are lags of 28, 35, 42, 49 and 56 days. The 7- to 112-day rolling averages also end on April 24. That lets me forecast all 28 days at once without feeding predictions back into the model.
-
-TimesFM received 512 days of sales with no fine-tuning. LightGBM got 365 days of training examples per fit, earlier history for rolling averages, prices, calendar information and events. I compared complete approaches, so I can't isolate the effect of training alone.
-
-| Test error · lower is better | M5 score | Product × store only |
+| Method | Overall test error | Error by product and store |
 |---|---:|---:|
-| Repeat last week | 0.870 | 1.100 |
-| Exponential smoothing (ETS) | 0.768 | 0.851 |
-| TimesFM 2.5 with department adjustment | 0.668 | **0.839** |
-| LightGBM | **0.618** | 0.843 |
-
-TimesFM's M5 score was 8.1% worse than LightGBM's. If I only cared about individual products in each store, I'd pick TimesFM by a hair. The M5 score gives each of 12 levels equal weight, so getting the totals right changes the result.
-
-[Compare all 12 levels](docs/media/levels.png) · [Follow two products](docs/media/examples.png) · [What if a product rarely sells?](docs/media/zeros.png)
-
-## Two Sundays the models saw differently
-
-On Mother's Day 2016, ten stores sold **45,609 units**. The following Sunday they sold **59,921**. If I'd planned those two days with TimesFM, I'd have expected the bigger weekend on the wrong Sunday.
-
-![TimesFM expects more sales on May 8 than May 15. LightGBM gets the direction right but undershoots the peak.](docs/media/hero.png)
-
-| Sunday | Units sold | Adjusted TimesFM 2.5 | LightGBM |
-|---|---:|---:|---:|
-| May 8 | 45,609 | 52,257 | 44,292 |
-| May 15 | 59,921 | 50,968 | 52,532 |
-
-[Check the daily forecasts](docs/media/daily.csv) · [Browse all 14 scores](docs/media/scores.csv)
-
-Both forecasts start from the same cutoff: April 24. LightGBM got the direction right but still fell **7,389 units short** on the second Sunday. The dataset calendar lists no event that day.
-
-<details>
-<summary>How I scored forecasts and what I knew when I made my choices</summary>
-
-I used M5's WRMSSE. For each series I divided the mean squared forecast error by the mean squared daily change since its first sale, then took the square root. Within each level I weighted series by revenue over the preceding 28 days. I averaged the 12 level scores. The result isn't a percentage.
-
-Validation ran from March 28 to April 24, 2016. Test ran from April 25 to May 22. Validation picked 156 rounds for LightGBM and TimesFM among the pretrained models. A 50/50 blend won validation (0.526) but scored 0.620 on test.
-
-I'd already seen Chronos test errors when I started investigating the totals. I treat reconciliation as exploratory. I'd need another window to confirm the gain. The available data end before the competition's private scoring period. I also can't verify whether M5 was part of the networks' original pretraining data.
+| Repeat last week | 0.8697 | 1.1004 |
+| Exponential smoothing (ETS) | 0.7684 | 0.8506 |
+| TimesFM 2.5 with department adjustment | 0.6680 | 0.8392 |
+| Original LightGBM | 0.6180 | 0.8427 |
 
 </details>
 
@@ -115,6 +151,7 @@ I'd already seen Chronos test errors when I started investigating the totals. I 
 | **Chronos-Bolt small** (Amazon) | pretrained, zero-shot | [`amazon/chronos-bolt-small`](https://huggingface.co/amazon/chronos-bolt-small) `772f3d2` | 191 MB |
 | **TimesFM 2.5 200M** (Google) | pretrained, zero-shot | [`google/timesfm-2.5-200m-pytorch`](https://huggingface.co/google/timesfm-2.5-200m-pytorch) `1d95242` | 925 MB |
 | **LightGBM** 4.7.0 | trained here | `pip install lightgbm` | — |
+| **N-BEATS, N-HiTS and PatchTST** | compact versions I trained in PyTorch | [`07_challengers.py`](scripts/07_challengers.py) | — |
 | **AutoETS** (statsforecast 2.1.1) | fitted here, per series | `pip install statsforecast` | — |
 
 ## How to reproduce
@@ -138,25 +175,25 @@ python scripts/08_compare.py        # WRMSSE
 python scripts/09_scoreboard.py     # comparison.png
 ```
 
-Times from a 16-thread laptop. Per period: Chronos-2 21–28 min, Chronos-Bolt 6–7 min, TimesFM 2.5 486 min (val), 66 min (test). `03_foundation.py chronos_bolt` runs a single model. Each script has its parameters at the top.
+On my laptop, Chronos-2 took 21–28 minutes per period and Chronos-Bolt took 6–7 minutes. TimesFM 2.5 took 8 hours and 6 minutes for validation and 1 hour and 6 minutes for test. Each script has its parameters at the top.
 
 ## Repository layout
 
-Each script is one step and reads only what the previous steps wrote.
+Scripts 01–06 reproduce the first comparison. Scripts 07–09 add the 16-week sales-only experiment and the Chronos-2 calendar test.
 
 | Script | What it does | Algorithms and techniques | Writes |
 |---|---|---|---|
 | [`01_fetch.py`](scripts/01_fetch.py) | Downloads M5 and the three models at fixed revisions. | Hugging Face Hub | `data/raw/`, the Hugging Face cache |
-| [`02_baselines.py`](scripts/02_baselines.py) | The three baselines for both periods. | Seasonal naive, moving average, **AutoETS** (statsforecast) | `data/output/forecasts/` |
+| [`02_baselines.py`](scripts/02_baselines.py) | Makes three simple forecasts to use as benchmarks. | Seasonal naive, moving average, **AutoETS** (statsforecast) | `data/output/forecasts/` |
 | [`03_foundation.py`](scripts/03_foundation.py) | Forecasts every series with each pretrained model, from the last 512 days. Saves nine quantiles, the median and the mean of the quantiles. | **Chronos-2**, **Chronos-Bolt**, **TimesFM 2.5**, zero-shot, quantile forecasts | `data/output/forecasts/` |
 | [`03b_reconcile.py`](scripts/03b_reconcile.py) | Forecasts the 70 store × department totals with the same model and scales the product forecasts to match. | **Top-down proportional reconciliation** (hierarchical forecasting) | `data/output/forecasts/*_rec_*` |
 | [`04_lightgbm.py`](scripts/04_lightgbm.py) | Builds the features and trains one model for validation and one for test. | **LightGBM**, Tweedie loss, direct multi-horizon model (lags ≥ 28 days), rolling means, early stopping | `data/output/forecasts/`, `lightgbm_log.json` |
-| [`05_evaluate.py`](scripts/05_evaluate.py) | Scores everything, picks on validation, and breaks the error down by level, by share of zero days and by day. | **WRMSSE** (12 levels), RMSSE, head-to-head per series | `data/output/results.json` |
+| [`05_evaluate.py`](scripts/05_evaluate.py) | Compares forecasts by day, by M5 level and by how often a product sells nothing. | **WRMSSE** (12 levels), RMSSE, head-to-head per series | `data/output/results.json` |
 | [`06_figures.py`](scripts/06_figures.py) | Draws the README images and saves the series for the video. | matplotlib | `docs/media/*.png`, `docs/media/*.csv`, `data/output/video/` |
-| [`07_challengers.py`](scripts/07_challengers.py) | 112 → 28 | N-BEATS, N-HiTS, PatchTST, LightGBM | `data/output/forecasts/`, `challenger_seconds.json` |
-| [`07b_calendar.py`](scripts/07b_calendar.py) | 70 × 28 | Chronos-2 + SNAP, top-down | `data/output/forecasts/chronos2_calendar_*` |
-| [`08_compare.py`](scripts/08_compare.py) | 9 × 2 | WRMSSE | `docs/media/challengers.csv` |
-| [`09_scoreboard.py`](scripts/09_scoreboard.py) | CSV → PNG | matplotlib | `docs/media/comparison*.png` |
+| [`07_challengers.py`](scripts/07_challengers.py) | Trains four models to forecast 28 days from 112 days of sales. | N-BEATS, N-HiTS, PatchTST, LightGBM | `data/output/forecasts/`, `challenger_seconds.json` |
+| [`07b_calendar.py`](scripts/07b_calendar.py) | Uses the calendar to forecast sales for seven departments in each of ten stores. | Chronos-2 + SNAP, top-down | `data/output/forecasts/chronos2_calendar_*` |
+| [`08_compare.py`](scripts/08_compare.py) | Compares nine setups on the validation and test periods. | WRMSSE | `docs/media/challengers.csv` |
+| [`09_scoreboard.py`](scripts/09_scoreboard.py) | Draws the opening chart in English and Portuguese. | matplotlib | `docs/media/comparison*.png` |
 | [`common.py`](scripts/common.py) | Shared code: paths, periods, model revisions, loading and the WRMSSE. | Sparse aggregation matrix (SciPy) | — |
 
 `data/` is not in git. Running the scripts rebuilds it.
