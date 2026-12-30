@@ -1,0 +1,15 @@
+model,val,test,kind
+last_week,0.9228,0.8697,baseline
+mean_28,1.0975,1.0823,baseline
+ets,0.7859,0.7684,baseline
+chronos_bolt_median,1.9727,2.1005,zero-shot
+chronos2_median,1.7468,1.9122,zero-shot
+timesfm_median,1.752,1.8827,zero-shot
+chronos_bolt,1.1225,1.2205,zero-shot
+chronos2,0.9257,1.0465,zero-shot
+timesfm,1.0385,1.148,zero-shot
+chronos_bolt_rec,0.6601,0.7253,zero-shot
+chronos2_rec,0.5969,0.69,zero-shot
+timesfm_rec,0.5552,0.668,zero-shot
+lightgbm,0.5392,0.618,trained
+blend_timesfm_rec_lightgbm,0.5261,0.6199,blend

@@ -16,13 +16,22 @@ import numpy as np
 import pandas as pd
 import torch
 
-from common import FC, H, MODELS, PERIODS, load_sales, save_forecast
+from common import FC, MODELS, PERIODS, load_sales, save_forecast
 
 foundation = importlib.import_module("03_foundation")
 
 # --- parameters -------------------------------------------------------------------------------
 GROUP = ["store_id", "dept_id"]
 # -----------------------------------------------------------------------------------------------
+
+def reconcile(bottom, top, codes):
+    """Preserve each product's share of its department for each forecast day."""
+    sums = np.zeros_like(top)
+    np.add.at(sums, codes, bottom)
+    # With no forecast demand there are no shares to redistribute. Leave zeros alone.
+    factors = np.divide(top, np.maximum(sums, 1e-6), out=np.ones_like(top), where=sums > 0)
+    return bottom * factors[codes]
+
 
 if __name__ == "__main__":
     torch.set_num_threads(foundation.THREADS)
@@ -38,8 +47,6 @@ if __name__ == "__main__":
             top = np.clip(run(ctx), 0, None).mean(-1)                 # groups x H
             q = np.load(FC / f"{key}_{period}_quantiles.npy").astype(np.float32)
             bottom = q.mean(-1)                                       # series x H
-            sums = np.zeros_like(top)
-            np.add.at(sums, codes, bottom)
-            ratio = np.where(sums[codes] > 0, top[codes] / np.maximum(sums[codes], 1e-6), 1.0)
-            save_forecast(f"{key}_rec", period, ids, bottom * ratio)
-            print(key, period, "mean scale", float(ratio.mean()))
+            adjusted = reconcile(bottom, top, codes)
+            save_forecast(f"{key}_rec", period, ids, adjusted)
+            print(key, period, "forecast units", float(adjusted.sum()))
